@@ -172,6 +172,8 @@ mod tests {
   fn moves_suspended_threads() -> Result<()> {
     // Sessions share global state (e.g. on Linux), so tests are serialized
     let _lock = crate::memory::patch_lock();
+    // `extern "C"` functions do not implement `FnOnce` on older Rust versions
+    #[allow(clippy::redundant_closure)]
     let worker = std::thread::spawn(|| forever());
     let threads = [Thread::from(&worker)];
     let spin = forever as *const () as usize..forever as *const () as usize + 8;

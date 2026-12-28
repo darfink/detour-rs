@@ -105,6 +105,9 @@ pub(crate) struct Protections {
 
 impl Protections {
   /// Queries the protection of the pages spanned by `len` bytes at `address`.
+  ///
+  /// This fails unless all of them are readable, e.g. if the module containing
+  /// the code has been unloaded.
   pub fn query(address: *const u8, len: usize) -> Result<Self> {
     let start = region::page::floor(address) as usize;
     let end = region::page::ceil(address.wrapping_add(len)) as usize;
@@ -116,10 +119,17 @@ impl Protections {
 
     let regions =
       region::query_range(start as *const u8, end - start).map_err(Error::from_region)?;
+    let mut cursor = start;
     for region in regions {
       let region = region.map_err(Error::from_region)?;
       let range = region.as_range();
       let (lower, upper) = (range.start.max(start), range.end.min(end));
+
+      // Unmapped memory is not reported, but results in a gap
+      if lower != cursor || !region.is_readable() {
+        break;
+      }
+      cursor = upper;
 
       // A patch is smaller than a page, so it spans at most two regions
       let slot = protections
@@ -130,6 +140,9 @@ impl Protections {
       protections.count += 1;
     }
 
+    if cursor < end {
+      return Err(Error::from_region(region::Error::UnmappedRegion));
+    }
     Ok(protections)
   }
 
@@ -291,4 +304,27 @@ unsafe fn aarch64_clear_cache(start: usize, len: usize) {
   }
   // SAFETY: Barrier.
   unsafe { asm!("isb", options(nostack)) };
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use region::Protection;
+
+  #[test]
+  fn protections_require_readable_memory() {
+    let query = |address: usize| Protections::query(address as *const u8, 8);
+    // The first page is never mapped
+    assert!(query(8).is_err());
+
+    let page = region::page::size();
+    let memory = region::alloc(page * 2, Protection::READ_WRITE).unwrap();
+    let base = memory.as_ptr::<u8>() as usize;
+    assert!(query(base + page - 4).is_ok());
+
+    // SAFETY: The memory is exclusively owned, and not referenced.
+    unsafe { region::protect((base + page) as *const u8, page, Protection::NONE) }.unwrap();
+    assert!(query(base + page - 8).is_ok());
+    assert!(query(base + page - 4).is_err());
+  }
 }

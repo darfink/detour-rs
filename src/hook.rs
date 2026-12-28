@@ -366,7 +366,7 @@ impl Hook {
   /// See [`Hook::apply`].
   unsafe fn replace(&self, expected: &[u8], replacement: &[u8], protections: &Protections) -> (bool, Result<()>) {
     // Refuse to overwrite code that has been modified by someone else
-    // SAFETY: The patch area is readable (it was read upon creation).
+    // SAFETY: The patch area is readable (see `Protections::query`).
     let current = || unsafe { core::slice::from_raw_parts(self.patch_address, expected.len()) };
     if current() != expected {
       return (false, Err(Error::TargetModified));

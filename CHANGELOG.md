@@ -32,6 +32,9 @@
   (e.g. a loop starting within the first five bytes) was accepted, but its
   original function could not be called. It is now rejected with
   `Error::UnsupportedInstruction`, as on RISC-V.
+- Disabling or dropping an enabled detour crashed if its target was no longer
+  mapped (e.g. the library containing it was unloaded). Disabling it now fails
+  with `Error::Memory`, and dropping it leaks its generated code.
 
 ### Changed
 

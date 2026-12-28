@@ -99,6 +99,48 @@ mod raw {
   }
 
   #[cfg(target_pointer_width = "64")]
+  /// The module containing a target may be unloaded before its detour is
+  /// dropped.
+  #[test]
+  fn unmapped_target() -> Result<()> {
+    use region::Protection;
+
+    // A function returning 5
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    const CODE: &[u8] = &[0xB8, 0x05, 0x00, 0x00, 0x00, 0xC3];
+    #[cfg(target_arch = "aarch64")]
+    const CODE: &[u8] = &[0xA0, 0x00, 0x80, 0x52, 0xC0, 0x03, 0x5F, 0xD6];
+    #[cfg(target_arch = "riscv64")]
+    const CODE: &[u8] = &[0x13, 0x05, 0x50, 0x00, 0x67, 0x80, 0x00, 0x00];
+
+    let mut memory = region::alloc(CODE.len(), Protection::READ_WRITE).unwrap();
+    // SAFETY: The memory is exclusively owned, and at least a page.
+    unsafe {
+      memory
+        .as_mut_ptr::<u8>()
+        .copy_from_nonoverlapping(CODE.as_ptr(), CODE.len());
+      region::protect(
+        memory.as_ptr::<u8>(),
+        memory.len(),
+        Protection::READ_EXECUTE,
+      )
+      .unwrap();
+    }
+
+    // SAFETY: The target is never executed.
+    let hook = unsafe { RawDetour::new(memory.as_ptr(), sub_detour as *const ())? };
+    // SAFETY: See above.
+    unsafe { hook.enable()? };
+    drop(memory);
+
+    // This fails even if other memory is mapped at the address by now
+    // SAFETY: See above.
+    assert!(unsafe { hook.disable() }.is_err());
+    assert!(hook.is_enabled());
+    drop(hook);
+    Ok(())
+  }
+
   #[test]
   fn distant_detour_uses_relay() -> Result<()> {
     #[inline(never)]

@@ -25,6 +25,9 @@
   clobbered R11. This was harmless when detouring the entry of a function,
   but not for a mid-function detour. The trampoline now jumps through a
   RIP-relative operand instead.
+- Creating a detour within the instructions overwritten by an enabled detour
+  (e.g. a few bytes into a detoured function, on x86) succeeded, but crashed
+  once called. It now fails with `Error::TargetModified`.
 
 ### Changed
 

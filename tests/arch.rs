@@ -198,6 +198,57 @@ mod x86 {
   }
 
   #[test]
+  fn overlapping_targets() -> Result<()> {
+    #[unsafe(naked)]
+    unsafe extern "C" fn ret2() -> i32 {
+      naked_asm!(
+        "xor eax, eax",
+        "mov al, 1",
+        "mov cl, 1",
+        "add al, cl",
+        "ret"
+      )
+    }
+
+    extern "C" fn ret20() -> i32 {
+      20
+    }
+
+    // SAFETY: Both offsets are instructions, at which the stack is the same.
+    let (entry, middle) = unsafe {
+      (
+        || RawDetour::new(ret2 as *const (), ret20 as *const ()),
+        || RawDetour::new(offset(ret2, 4) as *const (), ret10 as *const ()),
+      )
+    };
+
+    // SAFETY: The fixture is not executed concurrently.
+    unsafe {
+      // The jump at the entry overwrites the instruction in the middle
+      let hook = entry()?;
+      assert!(middle().is_ok());
+      hook.enable()?;
+      assert!(matches!(middle(), Err(Error::TargetModified)));
+      hook.disable()?;
+      assert!(middle().is_ok());
+      drop(hook);
+
+      // The jump in the middle is relocated by a detour of the entry
+      let inner = middle()?;
+      inner.enable()?;
+      let outer = entry()?;
+      outer.enable()?;
+      let original: CRet = mem::transmute(outer.trampoline());
+      assert_eq!((ret2(), original()), (20, 10));
+      outer.disable()?;
+      assert_eq!(ret2(), 10);
+      inner.disable()?;
+      assert_eq!(ret2(), 2);
+    }
+    Ok(())
+  }
+
+  #[test]
   fn external_loop() -> Result<()> {
     #[unsafe(naked)]
     unsafe extern "C" fn loop_ret7() -> i32 {
@@ -696,6 +747,31 @@ mod riscv64 {
     }
 
     assert!(matches!(create(count), Err(Error::UnsupportedInstruction)));
+  }
+
+  #[test]
+  fn rejects_targets_within_patch() -> Result<()> {
+    #[unsafe(naked)]
+    unsafe extern "C" fn ret3() -> i32 {
+      naked_asm!(
+        ".option push",
+        ".option norvc",
+        "li a0, 1",
+        "addi a0, a0, 1",
+        "addi a0, a0, 1",
+        "ret",
+        ".option pop",
+      )
+    }
+
+    // SAFETY: The offset is the second instruction of the fixture.
+    let second: CRet = unsafe { mem::transmute(ret3 as *const () as usize + 4) };
+    let hook = create(ret3)?;
+    assert!(create(second).is_ok());
+    // SAFETY: The fixture is not executed concurrently.
+    unsafe { hook.enable()? };
+    assert!(matches!(create(second), Err(Error::TargetModified)));
+    Ok(())
   }
 
   #[test]

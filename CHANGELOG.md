@@ -37,6 +37,9 @@
   with `Error::Memory`, and dropping it leaks its generated code.
 - The instruction cache was not flushed if the code was written, but its
   memory protection could not be restored.
+- On Linux and Android, the suspend signal is handled on the thread's alternate
+  signal stack, if any, since its regular stack may be too small (e.g. those of
+  goroutines).
 
 ### Changed
 

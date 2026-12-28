@@ -214,7 +214,9 @@ fn install(signal: c_int) -> Result<()> {
   // SAFETY: See above.
   let mut action: libc::sigaction = unsafe { core::mem::zeroed() };
   action.sa_sigaction = ours;
-  action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
+  // The stack of a thread may be too small for a signal handler (e.g. those of
+  // goroutines), in which case it provides an alternate stack
+  action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART | libc::SA_ONSTACK;
   // SAFETY: Blocks all other signals whilst the handler executes.
   unsafe { libc::sigfillset(&mut action.sa_mask) };
   // SAFETY: The action is valid, and the handler is async-signal-safe.

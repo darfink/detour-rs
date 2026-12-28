@@ -82,9 +82,26 @@ fn reports_unusable_signals() -> Result<()> {
   worker.thread().unpark();
   worker.join().unwrap();
 
-  // An unused signal works
+  // An unused signal works, and is handled on the thread's alternate signal
+  // stack (its regular stack may be too small, e.g. those of goroutines)
+  const STACK_LEN: usize = 64 * 1024;
+  let stack = Box::leak(vec![0_u8; STACK_LEN].into_boxed_slice()).as_mut_ptr() as usize;
+
   set_suspend_signal(libc::SIGRTMIN() + 10)?;
-  let worker = std::thread::spawn(std::thread::park);
+  let (ready, wait) = mpsc::channel();
+  let worker = std::thread::spawn(move || {
+    let stack = libc::stack_t {
+      ss_sp: stack as *mut libc::c_void,
+      ss_flags: 0,
+      ss_size: STACK_LEN,
+    };
+    // SAFETY: The stack is leaked, and not used by any other thread.
+    let result = unsafe { libc::sigaltstack(&stack, std::ptr::null_mut()) };
+    assert_eq!(result, 0);
+    ready.send(()).unwrap();
+    std::thread::park();
+  });
+  wait.recv().unwrap();
   // SAFETY: The functions share the same signature.
   let hook = unsafe { TypedDetour::<extern "C" fn() -> i32>::new(ret1, ret10)? };
   let threads = [Thread::from(&worker)];
@@ -96,5 +113,9 @@ fn reports_unusable_signals() -> Result<()> {
   drop(hook);
   worker.thread().unpark();
   worker.join().unwrap();
+
+  // SAFETY: The memory is leaked, and the thread using it has exited.
+  let stack = unsafe { std::slice::from_raw_parts(stack as *const u8, STACK_LEN) };
+  assert!(stack.iter().any(|&byte| byte != 0));
   Ok(())
 }

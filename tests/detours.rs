@@ -98,7 +98,6 @@ mod raw {
     Ok(())
   }
 
-  #[cfg(target_pointer_width = "64")]
   /// The module containing a target may be unloaded before its detour is
   /// dropped.
   #[test]
@@ -141,6 +140,7 @@ mod raw {
     Ok(())
   }
 
+  #[cfg(target_pointer_width = "64")]
   #[test]
   fn distant_detour_uses_relay() -> Result<()> {
     #[inline(never)]

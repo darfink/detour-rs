@@ -28,6 +28,10 @@
 - Creating a detour within the instructions overwritten by an enabled detour
   (e.g. a few bytes into a detoured function, on x86) succeeded, but crashed
   once called. It now fails with `Error::TargetModified`.
+- On x86, a target whose code branches back into the overwritten instructions
+  (e.g. a loop starting within the first five bytes) was accepted, but its
+  original function could not be called. It is now rejected with
+  `Error::UnsupportedInstruction`, as on RISC-V.
 
 ### Changed
 

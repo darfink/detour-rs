@@ -198,6 +198,30 @@ mod x86 {
   }
 
   #[test]
+  fn rejects_branches_into_patch() {
+    #[unsafe(naked)]
+    unsafe extern "C" fn count() -> i32 {
+      naked_asm!(
+        "xor eax, eax",
+        "2:",
+        "inc eax",
+        "cmp eax, 3",
+        "jne 2b",
+        "ret"
+      )
+    }
+
+    // SAFETY: The detour is never enabled.
+    let result = unsafe { RawDetour::new(count as *const (), ret10 as *const ()) };
+    assert!(matches!(result, Err(Error::UnsupportedInstruction)));
+
+    // A branch to the target itself reaches the start of the jump
+    // SAFETY: See above.
+    let result = unsafe { RawDetour::new(offset(count, 2) as *const (), ret10 as *const ()) };
+    assert!(result.is_ok());
+  }
+
+  #[test]
   fn overlapping_targets() -> Result<()> {
     #[unsafe(naked)]
     unsafe extern "C" fn ret2() -> i32 {

@@ -198,15 +198,18 @@ pub(crate) unsafe fn patch_code(
     Err(error) => Err(Error::from_region(error)),
   };
 
-  if result.is_ok() {
-    flush_instruction_cache(address, bytes.len());
-    #[cfg(test)]
-    match FAIL_AFTER_WRITE.get() {
-      Some(0) => return Err(Error::Memory(crate::error::OsError::other("simulated failure"))),
-      Some(count) => FAIL_AFTER_WRITE.set(Some(count - 1)),
-      None => {},
-    }
-  }
+  #[cfg(test)]
+  let result = result.and_then(|()| match FAIL_AFTER_WRITE.get() {
+    Some(0) => Err(Error::Memory(crate::error::OsError::other("simulated failure"))),
+    count => {
+      FAIL_AFTER_WRITE.set(count.map(|count| count - 1));
+      Ok(())
+    },
+  });
+
+  // The code may have been written despite an error, and flushing unmodified
+  // code is harmless
+  flush_instruction_cache(address, bytes.len());
   result
 }
 

@@ -35,6 +35,8 @@
 - Disabling or dropping an enabled detour crashed if its target was no longer
   mapped (e.g. the library containing it was unloaded). Disabling it now fails
   with `Error::Memory`, and dropping it leaks its generated code.
+- The instruction cache was not flushed if the code was written, but its
+  memory protection could not be restored.
 
 ### Changed
 

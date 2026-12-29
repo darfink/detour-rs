@@ -25,6 +25,21 @@
   clobbered R11. This was harmless when detouring the entry of a function,
   but not for a mid-function detour. The trampoline now jumps through a
   RIP-relative operand instead.
+- Creating a detour within the instructions overwritten by an enabled detour
+  (e.g. a few bytes into a detoured function, on x86) succeeded, but crashed
+  once called. It now fails with `Error::TargetModified`.
+- On x86, a target whose code branches back into the overwritten instructions
+  (e.g. a loop starting within the first five bytes) was accepted, but its
+  original function could not be called. It is now rejected with
+  `Error::UnsupportedInstruction`, as on RISC-V.
+- Disabling or dropping an enabled detour crashed if its target was no longer
+  mapped (e.g. the library containing it was unloaded). Disabling it now fails
+  with `Error::Memory`, and dropping it leaks its generated code.
+- The instruction cache was not flushed if the code was written, but its
+  memory protection could not be restored.
+- On Linux and Android, the suspend signal is handled on the thread's alternate
+  signal stack, if any, since its regular stack may be too small (e.g. those of
+  goroutines).
 
 ### Changed
 

@@ -5,6 +5,9 @@
 //! too small, either trailing padding (`nop`/`int3`) or a hot-patch area
 //! preceding the function is used. Detours further away than ±2 GiB (x86-64)
 //! are reached via a relay, an absolute jump allocated near the target.
+//!
+//! Branches within the replaced instructions are relocated along with them. The
+//! function is scanned for other branches into them, which are rejected.
 
 use super::{Redirect, Site};
 use crate::error::{Error, Result};
@@ -74,6 +77,11 @@ pub(crate) unsafe fn build(target: *const (), detour: *const ()) -> Result<(Site
 
   // Relocated references to the patched bytes would observe the detour jump
   if prolog.references_memory(patch_address..patch_address + patch_len) {
+    return Err(Error::UnsupportedInstruction);
+  }
+
+  // The code following the prolog would branch into the midst of the jump
+  if prolog.is_branched_into(target, target + 1..patch_address + patch_len) {
     return Err(Error::UnsupportedInstruction);
   }
 
@@ -178,17 +186,20 @@ struct Prolog {
   instructions: Vec<Instruction>,
   /// The number of bytes spanned by the instructions.
   len: usize,
+  /// The number of readable bytes at the target (at most `SCAN_LEN`).
+  available: usize,
   /// Whether the target returns, or unconditionally leaves, within the prolog.
   terminated: bool,
 }
 
 impl Prolog {
+  /// The number of bytes inspected for branches into the patched bytes.
+  const SCAN_LEN: usize = 1024;
+
   /// Decodes instructions at `target` until at least `margin` bytes are
   /// covered, or the function unconditionally terminates.
   fn decode(target: usize, margin: usize) -> Result<Self> {
-    const MAX_BYTES: usize = 64;
-
-    let available = memory::readable_len(target, MAX_BYTES);
+    let available = memory::readable_len(target, Self::SCAN_LEN);
     // SAFETY: The range has been verified to be readable.
     let bytes = unsafe { slice::from_raw_parts(target as *const u8, available) };
     let mut decoder = Decoder::with_ip(BITNESS, bytes, target as u64, DecoderOptions::NONE);
@@ -268,8 +279,27 @@ impl Prolog {
     Ok(Prolog {
       instructions,
       len,
+      available,
       terminated,
     })
+  }
+
+  /// Returns whether the code following the prolog of `target` branches to any
+  /// address in `range`.
+  ///
+  /// The end of the function is unknown, so a fixed number of bytes is
+  /// inspected, or fewer if they cannot be decoded (e.g. if they are data).
+  fn is_branched_into(&self, target: usize, range: Range<usize>) -> bool {
+    let address = target + self.len;
+    // SAFETY: The range was verified to be readable when it was decoded.
+    let bytes = unsafe { slice::from_raw_parts(address as *const u8, self.available - self.len) };
+    let range = range.start as u64..range.end as u64;
+
+    Decoder::with_ip(BITNESS, bytes, address as u64, DecoderOptions::NONE)
+      .into_iter()
+      .take_while(|instruction| !instruction.is_invalid())
+      .filter_map(|instruction| near_branch_target(&instruction))
+      .any(|destination| range.contains(&destination))
   }
 
   /// Returns whether any instruction references memory in `range`.

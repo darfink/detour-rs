@@ -27,7 +27,9 @@ pub enum Error {
   /// The target contains an instruction that cannot be relocated.
   UnsupportedInstruction,
   /// The target's code was modified by a third party since the detour was
-  /// created (e.g. another detour, sharing the same target, is still active).
+  /// created (e.g. another detour, sharing the same target, is still active),
+  /// or the target lies within the instructions overwritten by an enabled
+  /// detour of another target.
   TargetModified,
   /// A suspended thread is executing code that cannot be relocated, i.e. an
   /// instruction that was rewritten when it was copied to the trampoline.

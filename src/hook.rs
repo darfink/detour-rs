@@ -42,6 +42,19 @@ impl Registry {
       .expect("the site of a hook exists")
   }
 
+  /// Returns whether `target` lies in the midst of the code patched by an
+  /// enabled detour of another target, i.e. it is no longer an instruction.
+  ///
+  /// A target at the start of a patch is not included, since the jump to the
+  /// detour is relocated as any other instruction.
+  fn is_overwritten(&self, target: usize) -> bool {
+    self.sites.iter().any(|site| {
+      let start = site.code.patch_address as usize;
+      let patch = start..start + site.code.original.len();
+      !site.chain.is_empty() && target != start && patch.contains(&target)
+    })
+  }
+
   /// Reserves capacity for enabling `count` more detours of `hook`'s target,
   /// so that no allocation is required whilst threads are suspended.
   pub(crate) fn reserve(&mut self, hook: &Hook, count: usize) {
@@ -143,6 +156,7 @@ impl Hook {
         let code = &registry.sites[index].code;
         (None, arch::redirect(code.patch_address, code.layout, detour)?)
       },
+      None if registry.is_overwritten(target as usize) => return Err(Error::TargetModified),
       None => {
         // SAFETY: The target has been verified to be executable.
         let (site, redirect) = unsafe { arch::build(target, detour)? };
@@ -352,7 +366,7 @@ impl Hook {
   /// See [`Hook::apply`].
   unsafe fn replace(&self, expected: &[u8], replacement: &[u8], protections: &Protections) -> (bool, Result<()>) {
     // Refuse to overwrite code that has been modified by someone else
-    // SAFETY: The patch area is readable (it was read upon creation).
+    // SAFETY: The patch area is readable (see `Protections::query`).
     let current = || unsafe { core::slice::from_raw_parts(self.patch_address, expected.len()) };
     if current() != expected {
       return (false, Err(Error::TargetModified));
@@ -635,6 +649,36 @@ mod tests {
       assert_eq!(hook.relocate(target, change), Ok(None));
       assert_eq!(hook.relocate(target + 4, change), Ok(Some(target)));
     }
+    Ok(())
+  }
+
+  #[cfg(target_arch = "aarch64")]
+  #[test]
+  fn rejects_targets_within_absolute_patch() -> Result<()> {
+    #[unsafe(naked)]
+    unsafe extern "C" fn add6() -> i32 {
+      naked_asm!(
+        "mov w0, #1",
+        "add w0, w0, #1",
+        "add w0, w0, #1",
+        "add w0, w0, #1",
+        "add w0, w0, #2",
+        "ret",
+      )
+    }
+
+    crate::arch::FORCE_FAR.set(true);
+    let hook = detour(add6);
+    crate::arch::FORCE_FAR.set(false);
+    let hook = hook?;
+
+    // SAFETY: The offset is the second instruction of the fixture.
+    let second: unsafe extern "C" fn() -> i32 =
+      unsafe { core::mem::transmute(add6 as *const () as usize + 4) };
+    assert!(detour(second).is_ok());
+    // SAFETY: No other thread is executing `add6`.
+    unsafe { hook.enable()? };
+    assert_eq!(detour(second).err(), Some(crate::Error::TargetModified));
     Ok(())
   }
 
